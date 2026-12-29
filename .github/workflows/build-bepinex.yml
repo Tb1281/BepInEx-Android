@@ -18,6 +18,13 @@ on:
       - 'provenance/il2cppinterop.env'
       - 'scripts/verify_patches.sh'
       - 'scripts/emit_provenance.sh'
+
+# A newer push to the same branch supersedes the previous run. main is
+# exempt: every main commit keeps its own build.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   build:
     # Pinned, not ubuntu-latest: the label migrates to Ubuntu 26 on 2026-10-19,

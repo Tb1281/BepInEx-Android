@@ -2,6 +2,14 @@ name: verify-provenance
 on:
   workflow_dispatch:
   push:
+    # main only. Without this, pushing to a pull-request branch ran this
+    # workflow twice for the same commit (once for push, once for
+    # pull_request), doubling two ~40-minute jobs. The pull_request run is
+    # the merge gate: it verifies the merge result, which is what branch
+    # protection's required checks (provenance, patch-queue) attest. A
+    # branch without a pull request gets no run until one is opened (draft
+    # is fine); main pushes are still verified here.
+    branches: [main]
     # Every path here is either an input to one of the two jobs below or one of
     # the root docs/metadata files listed at the end for branch-protection
     # parity: those files cannot affect provenance, but branch protection
@@ -154,6 +162,13 @@ on:
       - 'launcher/README.md'
       - 'launcher/THIRDPARTY_NATIVE.md'
       - 'docs/**'
+
+# A newer push to the same pull request supersedes the previous run; cancel
+# it instead of spending ~40 minutes verifying a commit nobody will merge.
+# main is exempt: every main commit keeps its own verification run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 # Gate: nothing reaches the APK unless every shipped binary matches the CI
 # manifest, the crypto PAL is the platform one, and the runtime pack is a
