@@ -70,8 +70,22 @@ jobs:
           # fetch-depth: 0 needed for ancestry assertions comparing origin/master
           fetch-depth: 0
 
-      # No download caches — see build-bepinex.yml for why (323 MB vs the
-      # private 500 MB quota blocked verification the day they were added).
+      # Download caches only: the .NET SDK install and the NuGet global
+      # packages folder. Build outputs are never cached, so this job still
+      # rebuilds everything from the pins. The key hashes global.json and
+      # the NuGet lock files, so a pin bump misses and re-downloads instead
+      # of silently reusing a stale toolchain; locked restore (NU1004)
+      # rejects any cached package whose content hash disagrees with
+      # references/nuget-locks. No restore-keys: exact hit or full download.
+      # setup-dotnet finds the exact SDK already in ~/.dotnet and skips its
+      # download, which measured 38s-1743s across runs.
+      - name: Cache .NET SDK and NuGet packages
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.dotnet
+            ~/.nuget/packages
+          key: ${{ runner.os }}-dotnet-${{ hashFiles('global.json', 'nuget.config', 'references/nuget-locks/**/*.json') }}
 
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
         with:

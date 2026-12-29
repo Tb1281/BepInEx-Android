@@ -32,7 +32,12 @@ debug-signed under `com.bepinex.android.artifact` and is never published.
 
 ### `verify-provenance.yml` (gatekeeper)
 
-Runs on every push and pull request. The `provenance` job rebuilds every
+Runs on every pull request and on pushes to `main` (a push to a
+pull-request branch would otherwise run the gate twice for one commit; the
+pull-request run verifies the merge result). A leading `changes` job lets
+the two gate jobs skip only when every changed file is documentation or
+metadata neither job reads; any other change, and any failure to determine
+the change set, runs the full gate. The `provenance` job rebuilds every
 staged input from the pins first (runtime pack, hook engines, managed
 framework), so the checks below examine bytes produced in that run, never
 bytes read from the repository:
@@ -282,16 +287,23 @@ loudly instead of building silently against the wrong tree.
   byte-stable across fresh clones; see `provenance/SOURCES.md` for the
   measured boundary.
 - **Caches.** The repository is public, so the 10 GB Actions cache quota
-  applies. The two non-release Gradle jobs (`build-launcher-apk`,
-  `sync-upstream`) cache `~/.gradle/caches` and `~/.gradle/wrapper`, keyed on
-  the dependency inputs (`libs.versions.toml`, Gradle scripts); Gradle verifies
-  content hashes on use. `release-tag` intentionally does not use a Gradle
-  cache: it is the one job that handles the release key, and the contract keeps
-  it free of restore/save paths. This was revisited after the no-cache era,
-  when a single 323 MB NuGet HTTP entry blocked verification against the
-  private 500 MB quota. Retention is 1 day (the minimum); the NDK/SDK installs
-  are deliberately not cached (gigabytes per job for minutes saved, and the
-  exact NDK pin must come from `sdkmanager`, not a cache entry).
+  applies. Only downloads are cached, never build outputs: every job still
+  rebuilds from the pins. The two non-release Gradle jobs
+  (`build-launcher-apk`, `sync-upstream`) cache `~/.gradle/caches` and
+  `~/.gradle/wrapper`, keyed on the dependency inputs (`libs.versions.toml`,
+  Gradle scripts); Gradle verifies content hashes on use. The .NET jobs
+  (`verify-provenance`, `build-bepinex`, `sync-upstream`) cache the SDK
+  install (`~/.dotnet`) and the NuGet global packages folder, keyed on
+  `global.json`, `nuget.config`, and `references/nuget-locks/**` with no
+  restore-keys fallback, so a pin bump misses and re-downloads; locked
+  restore rejects any cached package whose content hash disagrees with the
+  lock files. This replaced the no-cache era, when a single 323 MB NuGet
+  HTTP entry blocked verification against the private 500 MB quota, after
+  `setup-dotnet` downloads measured 38s-1743s across runs. `release-tag`
+  intentionally uses no cache at all: it is the one job that handles the
+  release key, and the contract keeps it free of restore/save paths.
+  Retention is 1 day (the minimum); the NDK install is deliberately not
+  cached (the exact NDK pin must come from `sdkmanager`, not a cache entry).
 - **Producer-consumer verification.** `verify_ci_artifacts.sh` checks hash
   match against producer manifests, reverse-checks that every produced file
   is cataloged, and rejects unknown native binaries in `jniLibs`.
