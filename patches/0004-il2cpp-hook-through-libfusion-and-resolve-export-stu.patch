@@ -1,7 +1,7 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From ce67518c61b34afe1c11551af16fa18127087a7c Mon Sep 17 00:00:00 2001
 From: port <port@local>
 Date: Sun, 4 Oct 2026 15:44:22 +0900
-Subject: [PATCH 4/8] il2cpp: hook through libfusion and resolve export stubs
+Subject: [PATCH] il2cpp: hook through libfusion and resolve export stubs
 
 Three changes are needed before the chainloader can run on Android.
 
@@ -26,6 +26,13 @@ Three changes are needed before the chainloader can run on Android.
    unresolvable address fails loudly instead of being hooked.
 
 Depends-On: 0001-core-resolve-paths-env-vars-and-platform-for-Android, 0002-logging-route-the-console-and-BepInEx-log-to-logcat
+
+Rebaseline note (upstream 54792c7): upstream switched
+RuntimeConfiguration.UnityVersion to AssetRipper.Primitives.UnityVersion
+with the Il2CppInterop ci.1191 bump. The pinned local Il2CppInterop
+rebuild (1.5.3-android.1) still exposes System.Version there, so this
+patch keeps `new Version(...)` and drops the AssetRipper using until the
+Il2CppInterop pin moves. Taking upstream's line as-is fails with CS0029.
 ---
  .../Configuration/KeyboardShortcut.cs         | 178 ----
  .../Hook/BaseNativeDetour.cs                  |  98 --
@@ -40,14 +47,14 @@ Depends-On: 0001-core-resolve-paths-env-vars-and-platform-for-Android, 0002-logg
  .../BepInEx.Unity.IL2CPP/Hook/NativeDetour.cs |  44 +
  .../Hook/NativeDetourProvider.cs              |  19 +
  .../BepInEx.Unity.IL2CPP/IL2CPPChainloader.cs |  28 +-
- .../Il2CppInteropManager.cs                   |  77 +-
+ .../Il2CppInteropManager.cs                   |  80 +-
  .../Logging/AndroidLogListener.cs             |   2 +-
  .../Unity/BepInEx.Unity.IL2CPP/Preloader.cs   |  19 +-
  .../RuntimeFixes/RedirectStdErrFix.cs         |   2 +-
  .../Unity/BepInEx.Unity.IL2CPP/UnityInput.cs  | 898 ------------------
  .../UnityPreloadRunner.cs                     |   8 +-
  .../BepInEx.Unity.IL2CPP/Utils/MessageBox.cs  |   2 +-
- 20 files changed, 401 insertions(+), 1555 deletions(-)
+ 20 files changed, 402 insertions(+), 1557 deletions(-)
  delete mode 100644 Runtimes/Unity/BepInEx.Unity.IL2CPP/Configuration/KeyboardShortcut.cs
  delete mode 100644 Runtimes/Unity/BepInEx.Unity.IL2CPP/Hook/BaseNativeDetour.cs
  create mode 100644 Runtimes/Unity/BepInEx.Unity.IL2CPP/Hook/CacheDetourWrapper.cs
@@ -1056,7 +1063,7 @@ index 0000000..e5453d0
 +    }
 +}
 diff --git a/Runtimes/Unity/BepInEx.Unity.IL2CPP/IL2CPPChainloader.cs b/Runtimes/Unity/BepInEx.Unity.IL2CPP/IL2CPPChainloader.cs
-index 5fcdb35..3aa95c2 100644
+index d65beaa..40e460b 100644
 --- a/Runtimes/Unity/BepInEx.Unity.IL2CPP/IL2CPPChainloader.cs
 +++ b/Runtimes/Unity/BepInEx.Unity.IL2CPP/IL2CPPChainloader.cs
 @@ -30,7 +30,7 @@ public class IL2CPPChainloader : BaseChainloader<BasePlugin>
@@ -1112,10 +1119,10 @@ index 5fcdb35..3aa95c2 100644
      }
  
 diff --git a/Runtimes/Unity/BepInEx.Unity.IL2CPP/Il2CppInteropManager.cs b/Runtimes/Unity/BepInEx.Unity.IL2CPP/Il2CppInteropManager.cs
-index fe9de89..ad12949 100644
+index f09ef92..ad12949 100644
 --- a/Runtimes/Unity/BepInEx.Unity.IL2CPP/Il2CppInteropManager.cs
 +++ b/Runtimes/Unity/BepInEx.Unity.IL2CPP/Il2CppInteropManager.cs
-@@ -6,7 +6,6 @@ using System.IO.Compression;
+@@ -6,12 +6,10 @@ using System.IO.Compression;
  using System.Linq;
  using System.Net.Http;
  using System.Reflection;
@@ -1123,7 +1130,12 @@ index fe9de89..ad12949 100644
  using System.Text;
  using System.Text.RegularExpressions;
  using System.Threading;
-@@ -40,8 +39,7 @@ internal static partial class Il2CppInteropManager
+ using System.Threading.Tasks;
+-using AssetRipper.Primitives;
+ using BepInEx.Configuration;
+ using BepInEx.Logging;
+ using BepInEx.Unity.Common;
+@@ -41,8 +39,7 @@ internal static partial class Il2CppInteropManager
  {
      static Il2CppInteropManager()
      {
@@ -1133,7 +1145,7 @@ index fe9de89..ad12949 100644
          LibCpp2IlBinaryRegistry.RegisterBuiltInBinarySupport();
      }
  
-@@ -103,7 +101,8 @@ internal static partial class Il2CppInteropManager
+@@ -104,7 +101,8 @@ internal static partial class Il2CppInteropManager
  
      private static readonly ConfigEntry<string> GlobalMetadataPath = ConfigFile.CoreConfig.Bind(
       "IL2CPP", "GlobalMetadataPath",
@@ -1143,7 +1155,7 @@ index fe9de89..ad12949 100644
       new StringBuilder()
           .AppendLine("The path to the IL2CPP metadata file.")
           .AppendLine("Supports the following placeholders:")
-@@ -119,8 +118,7 @@ internal static partial class Il2CppInteropManager
+@@ -120,8 +118,7 @@ internal static partial class Il2CppInteropManager
      private static bool initialized;
  
      public static string GameAssemblyPath => Environment.GetEnvironmentVariable("BEPINEX_GAME_ASSEMBLY_PATH") ??
@@ -1153,7 +1165,7 @@ index fe9de89..ad12949 100644
  
      private static string HashPath => Path.Combine(IL2CPPInteropAssemblyPath, "assembly-hash.txt");
  
-@@ -149,74 +147,45 @@ internal static partial class Il2CppInteropManager
+@@ -150,74 +147,45 @@ internal static partial class Il2CppInteropManager
  
      private static string ComputeHash()
      {
@@ -1246,11 +1258,13 @@ index fe9de89..ad12949 100644
          return false;
      }
  
-@@ -244,7 +213,7 @@ internal static partial class Il2CppInteropManager
+@@ -244,8 +212,8 @@ internal static partial class Il2CppInteropManager
+         var unityVersion = UnityInfo.Version;
          Il2CppInteropRuntime.Create(new RuntimeConfiguration
                              {
-                                 UnityVersion = new Version(unityVersion.Major, unityVersion.Minor, unityVersion.Build),
+-                                UnityVersion = new UnityVersion(unityVersion.Major, unityVersion.Minor, unityVersion.Build),
 -                                DetourProvider = new Il2CppInteropDetourProvider()
++                                UnityVersion = new Version(unityVersion.Major, unityVersion.Minor, unityVersion.Build),
 +                                DetourProvider = new NativeDetourProvider()
                              })
                              .AddLogger(interopLogger)
